@@ -32,6 +32,8 @@ This will generate the file CR_Nextflow_Pipeline_v1.2.sif in your $VSC_SCRATCH/A
 - **README.md** : A different README file with a quick start guide for basic manual usage of the pipeline. 
 - **nextflow.config** : The config file containing the necessary parameters for the pipeline to function, usually you will have to adapt this one to some extent.
 
+- **Updated Nextflow DSL2 implementation for the _Skiddo CUT&RUN scripts**
+
 ## Using the pipeline
 
 Making use of the Cut and Run pipeline requires 3 inputs and some minor setup.
