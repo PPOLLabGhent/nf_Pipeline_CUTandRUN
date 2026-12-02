@@ -4,23 +4,20 @@
 
 To create your Apptainer container from the definition file (Singularity.def), follow these steps on the UGent HPC system:
 
-1. Navigate to your scratch directory
-   The HPC environment only allows container builds in the scratch space:
+1. Navigate to your scratch directory. The HPC environment only allows container builds in the scratch space:
 
 ```r
 cd $VSC_SCRATCH
 ```
 
-2. Upload your definition file
-   Place your Singularity.def file in this location. You can create a dedicated subfolder (e.g., Apptainer) to keep things organized:
+2. Place the Singularity.def file in this location. You can create a dedicated subfolder (e.g., Apptainer) to keep things organized:
 
 ```r
 mkdir -p Apptainer
 cd Apptainer
 ```
 
-3. Build the container
-Run the following command to build your container:
+3. Build the container. Run the following command to build your container:
 
 ```r
 apptainer build CR_Nextflow_Pipeline_v1.2.sif Singularity.def
@@ -86,7 +83,7 @@ These should always come in pairs where the R1 and R2 are the differentiating el
 
 The standard launch is performed using the following command with < RunName > being the name of the input directory and < pipelineMode > set to hg19/hg38/both:
 ```
-sbatch Launch_CR_pipeline.sh < RunName > < pipelineMode >  -with-apptainer
+sbatch Launch_CR_pipeline.sh < RunName > < pipelineMode > 
 ```
 This will submit it to the SLURM job management system with the #SBATCH parameters at the top of the shell file.  
 If your HPC does not use SLURM you will probably have to adjust the parameters to match those of your particular job management system. The pipeline itself also submits each of it's processes via SLURM but changing this only requires the 'executor' parameter (found in the process section) to be updated in the config file.  
@@ -94,7 +91,7 @@ The nextflow documentation has a list of all compatible systems: https://www.nex
 
 Nextflow caches it's runs and allows users to resume from the last set of succesful processes using the '-resume' function. The launch script is compatible with this feature.
 ```
-sbatch Launch_CR_pipeline.sh < RunName > < pipelineMode >  -with-apptainer -resume 
+sbatch Launch_CR_pipeline.sh < RunName > < pipelineMode >  -resume 
 ```
 *note: The launch script currently requests 24 hours of walltime. Depending on the amount of samples you're processing and the speed at which your HPC handles them you may need to adjust the walltime.*
 
@@ -180,4 +177,4 @@ Since Nextflow is capable of asynchronous jobhandling it will submit these jobs 
 This means it can perform various tasks at the same time, as well as flexibly run multiple samples at the same time.
 It can also choose to make use of both the hg19 and hg38 reference genome at the same time.
 
-![Diagram of the nextflow pipeline](./Cut_and_run_pipeline_diagram.jpg)
+![Diagram of the nextflow pipeline](./C&R Nextflow update.jpg)
