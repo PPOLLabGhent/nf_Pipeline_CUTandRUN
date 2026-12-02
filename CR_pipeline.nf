@@ -2,7 +2,6 @@
 
 inputDir = params.inputDir
 dataDir = params.dataDir
-FragSize = params.FragSize
 resultsDir = params.resultsDir
 HomerSize = params.HomerSize
 pipelineMode = params.pipelineMode
@@ -170,11 +169,10 @@ process Dedup {
 
   script:
   
-  if (Dedup_percent >= 10)
+  if (Dedup_percent >= 10) 
   """
   basename=$workingDirName
   metrics=\${basename}_dedup_metrics_${refgenome}.txt
-  
   java -jar \$EBROOTPICARD/picard.jar MarkDuplicates I="./\${basename}_Hs_sorted_${refgenome}.bam" O="./\${basename}_Hs_sorted_dedup_${refgenome}.bam" M="./\${metrics}" VALIDATION_STRINGENCY=SILENT OPTICAL_DUPLICATE_PIXEL_DISTANCE=12000 REMOVE_DUPLICATES=true
 
   #indexeren
@@ -203,46 +201,37 @@ process Dedup {
   """
 }
 
-process SplitFragments {
-  publishDir "${params.dataDir}/${workingDirName}" , mode: 'copy', overwrite: true, pattern: "*{low,high}*.{bam,bam.bai}", enabled: "$publish19"
-  publishDir "${params.dataDir}/${workingDirName}/${refgenome}" , mode: 'copy', overwrite: true, pattern: "*{low,high}*.{bam,bam.bai}", enabled: "$publish38"
-  publishDir "${params.resultsDir}/Fragmentsizes", mode: 'move', overwrite: true, pattern: "*.png"
+process FragmentSizePlot {
+    publishDir "${params.resultsDir}/Fragmentsizes",
+        mode: 'copy', overwrite: true, pattern: "*.png"
 
-  label 'big_task'
+    label 'big_task'
 
-  input:
-  path postDedupMAPQ30BAM
-  val workingDirName
-  path dedupBAI
-  tuple val(refgenome),val(publish19),val(publish38)
+    input:
+    path postDedupMAPQ30BAM
+    tuple val(refgenome), val(publish19), val(publish38)
 
-  output:
-  path "*.low${FragSize}.${refgenome}.bam", emit: SmallFragBAM
-  path "*.high${FragSize}.${refgenome}.bam", emit: LargeFragBAM
-  path "*${FragSize}.${refgenome}.bam.bai", emit: splitFragBAI
-  path postDedupMAPQ30BAM, includeInputs: true, emit: postDedupMAPQ30BAM
-  val workingDirName, emit: workingDirName
-  path "*.png"
+    output:
+    path "Fragmentsize_*.png"
 
-  script:
-  """
-  filename=$postDedupMAPQ30BAM
-  basename=\${filename%%.${refgenome}.bam}
-  
-  samtools view -h \$filename | \
-    awk -v LEN=$FragSize '{if (\$9 <= LEN && \$9 >= -(LEN) && \$9 != 0 || \$1 ~ /^@/) print \$0}' | \
-    samtools view -bh - > \${basename}.low${FragSize}.${refgenome}.bam
-  samtools index \${basename}.low${FragSize}.${refgenome}.bam;
+    script:
+    """
+    filename="$postDedupMAPQ30BAM"
+    basename=\$(basename "\$filename" .bam)
 
-  samtools view -h \$filename | \
-    awk -v LEN=$FragSize '{if (\$9 >= LEN && \$9 <= 1000 && \$9 != 0 || \$1 ~ /^@/) print \$0}' | \
-    samtools view -bh - > \${basename}.high${FragSize}.${refgenome}.bam
-  samtools index \${basename}.high${FragSize}.${refgenome}.bam;
+    # Index the BAM file
+    samtools index "\$filename"
 
-  bamPEFragmentSize -b \$filename -hist Fragmentsize_\${basename}.${refgenome}.png -T "Fragment size of PE seq data"
-
-  """
+    # Generate fragment size distribution
+    bamPEFragmentSize \
+        -b "\$filename" \
+        --histogram "Fragmentsize_\${basename}.${refgenome}.png" \
+        -T "Fragment size of PE seq data" \
+        --numberOfProcessors ${params.big_task_cpus}
+    """
 }
+
+
 
 process BlackFiltering {
   publishDir "${params.dataDir}/${workingDirName}" , mode: 'copy', overwrite: true, pattern: "*blackfiltered*", enabled: "$publish19"
@@ -250,11 +239,9 @@ process BlackFiltering {
   label 'big_task'
 
   input:
-  path SmallFragBAM
-  path LargeFragBAM
   val workingDirName
   path postDedupMAPQ30BAM
-  path splitFragBAI
+  path dedupBAI
   tuple val(refgenome),val(publish19),val(publish38)
 
   output:
@@ -271,14 +258,9 @@ process BlackFiltering {
   echo \$basename
 
   bedtools intersect -v -a $postDedupMAPQ30BAM -b $BlackFilterPath > \${basename}_blackfiltered_${refgenome}.bam
-  bedtools intersect -v -a $SmallFragBAM -b $BlackFilterPath > \${basename}.low120_blackfiltered_${refgenome}.bam
-  bedtools intersect -v -a $LargeFragBAM -b $BlackFilterPath > \${basename}.high120_blackfiltered_${refgenome}.bam
 
-  # Index last filtered file
+  # Index filtered file
   samtools index \${basename}_blackfiltered_${refgenome}.bam
-  samtools index \${basename}.low120_blackfiltered_${refgenome}.bam
-  samtools index \${basename}.high120_blackfiltered_${refgenome}.bam
-
   """
 }
 
@@ -300,9 +282,6 @@ process RPKM_normalizing {
   basename=$BlackFilterBaseName
   
   bamCoverage -p $big_task_cpus -b \${basename}_blackfiltered_${refgenome}.bam --binSize 10 --normalizeUsing RPKM -of bigwig -o \${basename}_blackfiltered_${refgenome}.bw
-  bamCoverage -p $big_task_cpus -b \${basename}.low120_blackfiltered_${refgenome}.bam --binSize 10 --normalizeUsing RPKM -of bigwig -o \${basename}.low120_blackfiltered_${refgenome}.bw
-  bamCoverage -p $big_task_cpus -b \${basename}.high120_blackfiltered_${refgenome}.bam --binSize 10 --normalizeUsing RPKM -of bigwig -o \${basename}.high120_blackfiltered_${refgenome}.bw
-
   """
 }
 
@@ -325,10 +304,6 @@ process IGV {
   basename=$BlackFilterBaseName
 
   igvtools count \${basename}_blackfiltered_${refgenome}.bam \${basename}_blackfiltered_${refgenome}.tdf $IGVGenome
-
-  igvtools count \${basename}.low120_blackfiltered_${refgenome}.bam \${basename}.low120_blackfiltered_${refgenome}.tdf $IGVGenome
-
-  igvtools count \${basename}.high120_blackfiltered_${refgenome}.bam \${basename}.high120_blackfiltered_${refgenome}.tdf $IGVGenome
   """
 }
 
@@ -344,16 +319,13 @@ process PeakCalling {
 
   output:
   path "diff_peaks*"
-  tuple env(peakDirName), path ("*.MAPQ30_keepdupauto_${refgenome}_chr_peaks.narrowPeak"), path ("*.MAPQ30.low120_keepdupauto_${refgenome}_chr_peaks.narrowPeak"), emit: PeakTuple, optional: true
+  tuple env(peakDirName), path ("*.MAPQ30_keepdupauto_${refgenome}_chr_peaks.narrowPeak"), emit: PeakTuple, optional: true
   script:
   if (peakType == "narrowPeak")
   
   """
   bashcontrol="${Control}*.MAPQ30_blackfiltered_${refgenome}.bam"
-  smallfragcontrol="${Control}*.MAPQ30.low120_blackfiltered_${refgenome}.bam"
-
   bashtarget="${Target}*.MAPQ30_blackfiltered_${refgenome}.bam"
-  smallfragtarget="${Target}*.MAPQ30.low120_blackfiltered_${refgenome}.bam"
   NumIDprecursor=$Target
   NumIDstep2=\${NumIDprecursor%%_*}
   NumID=\${NumIDstep2##CR}
@@ -361,35 +333,19 @@ process PeakCalling {
   #MAPQ30
   macs2 callpeak -t \${bashtarget} --format BAMPE -c \${bashcontrol} --outdir . \
    -n diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome} -q 0.05 -g hs --bdg --keep-dup auto
-  #Low120
-  macs2 callpeak -t \${smallfragtarget} --format BAMPE -c \${smallfragcontrol} --outdir . \
-   -n diff_peaks_${Target}_vs_${Control}.MAPQ30.low120_keepdupauto_${refgenome} -q 0.05 -g hs --bdg --keep-dup auto
 
   #filter MT peaks MAPQ30
-
   awk '\$NumID !~ /MT/' diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome}_peaks.narrowPeak  > diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome}_noMT_peaks.narrowPeak
   awk '\$NumID !~ /MT/' diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome}_summits.bed > diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome}_noMT_summits.bed
 
   sed 's/^/chr/' diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome}_peaks.narrowPeak >  diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome}_chr_peaks.narrowPeak
 
-  #filter MT peaks low120
-  
-  awk '\$NumID !~ /MT/' diff_peaks_${Target}_vs_${Control}.MAPQ30.low120_keepdupauto_${refgenome}_peaks.narrowPeak  > diff_peaks_${Target}_vs_${Control}.MAPQ30.low120_keepdupauto_${refgenome}_noMT_peaks.narrowPeak
-  awk '\$NumID !~ /MT/' diff_peaks_${Target}_vs_${Control}.MAPQ30.low120_keepdupauto_${refgenome}_summits.bed > diff_peaks_${Target}_vs_${Control}.MAPQ30.low120_keepdupauto_${refgenome}_noMT_summits.bed
-
-  sed 's/^/chr/' diff_peaks_${Target}_vs_${Control}.MAPQ30.low120_keepdupauto_${refgenome}_peaks.narrowPeak >  diff_peaks_${Target}_vs_${Control}.MAPQ30.low120_keepdupauto_${refgenome}_chr_peaks.narrowPeak
-
-  
   peakDirName="${Target}_vs_${Control}.MAPQ30"
-
   """
   else if (peakType == "broadPeak")
   """
   bashcontrol="${Control}*.MAPQ30_blackfiltered_${refgenome}.bam"
-  largefragcontrol="${Control}*.MAPQ30.high120_blackfiltered_${refgenome}.bam"
-
   bashtarget="${Target}*.MAPQ30_blackfiltered_${refgenome}.bam"
-  largefragtarget="${Target}*.MAPQ30.high120_blackfiltered_${refgenome}.bam"
   NumIDprecursor=$Target
   NumIDstep2=\${NumIDprecursor%%_*}
   NumID=\${NumIDstep2##CR}
@@ -398,16 +354,8 @@ process PeakCalling {
   macs2 callpeak -t \${bashtarget} --format BAMPE -c \${bashcontrol} --outdir . \
    -n diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome} -g hs --keep-dup auto --bdg --broad --broad-cutoff 0.05
 
-  #High120
-  macs2 callpeak -t \${largefragtarget} --format BAMPE -c \${largefragcontrol} --outdir . \
-   -n diff_peaks_${Target}_vs_${Control}.MAPQ30.high120_keepdupauto_${refgenome} -g hs --keep-dup auto --bdg --broad --broad-cutoff 0.05
-
-  
   #filter MT peaks 
-
   awk '\$NumID !~ /MT/' diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome}_peaks.broadPeak  > diff_peaks_${Target}_vs_${Control}.MAPQ30_keepdupauto_${refgenome}_noMT_peaks.broadPeak
-
-  awk '\$NumID !~ /MT/' diff_peaks_${Target}_vs_${Control}.MAPQ30.high120_keepdupauto_${refgenome}_peaks.broadPeak  > diff_peaks_${Target}_vs_${Control}.MAPQ30.high120_keepdupauto_${refgenome}_noMT_peaks.broadPeak
 
   peakDirName="${Target}_vs_${Control}.MAPQ30"
   """
@@ -424,62 +372,25 @@ process Homer_findMotif {
   label 'big_task'
 
   input:
-  tuple val (peakDirName), path (NormalPeakFile), path (LowPeakFile)
+  tuple val (peakDirName), path (NormalPeakFile)
   tuple val(refgenome),val(publish19),val(publish38)
   
   output:
   path "MAPQ*"
 
   script:
-  if (NormalPeakFile.size() > 0 && LowPeakFile.size() > 0)
+  if (NormalPeakFile.size() > 0)
   """
-
   #MAPQ30
   mkdir MAPQ30
-  findMotifsGenome.pl $NormalPeakFile $refgenome ./MAPQ30 -size $HomerSize -p $big_task_cpus 2> ./MAPQ30/HomerErrorOut.txt
-  
-  #MAPQ30.low$FragSize
-  mkdir MAPQ30_low$FragSize
-  findMotifsGenome.pl $LowPeakFile $refgenome ./MAPQ30_low$FragSize -size $HomerSize -p $big_task_cpus 2> ./MAPQ30_low$FragSize/HomerErrorOut.txt
+  $VSC_DATA_VO/PPOL/resources/repos/homer/bin/findMotifsGenome.pl $NormalPeakFile $refgenome ./MAPQ30 -size $HomerSize -p $big_task_cpus 2> ./MAPQ30/HomerErrorOut.txt
   
   rm -f */*.tmp
   """
-  else if (NormalPeakFile.size() > 0)
-  """
-    
-  #MAPQ30
-  mkdir MAPQ30
-  findMotifsGenome.pl $NormalPeakFile $refgenome ./MAPQ30 -size $HomerSize -p $big_task_cpus 2> ./MAPQ30/HomerErrorOut.txt
-
-  #MAPQ30.low$FragSize
-  mkdir MAPQ30_low$FragSize
-  echo "$LowPeakFile contained 0kb of data meaning no peaks were found during peakcalling" > MAPQ30_low$FragSize/pipeline.err
-  
-  rm -f */*.tmp
-  """
-
-  else if (LowPeakFile.size() > 0)
-  """
-    
-  #MAPQ30.low$FragSize
-  mkdir MAPQ30_low$FragSize
-  findMotifsGenome.pl $LowPeakFile $refgenome ./MAPQ30_low$FragSize -size $HomerSize -p $big_task_cpus 2> ./MAPQ30_low$FragSize/HomerErrorOut.txt
-
-  #MAPQ30
-  mkdir MAPQ30
-  echo "$NormalPeakFile contained 0kb of data meaning no peaks were found during peakcalling" > MAPQ30/pipeline.err
-  
-  rm -f */*.tmp
-  """
-
   else 
   """
   mkdir MAPQ30
   echo "$NormalPeakFile contained 0kb of data meaning no peaks were found during peakcalling" > MAPQ30/pipeline.err
-  
-  mkdir MAPQ30_low$FragSize
-  echo "$LowPeakFile contained 0kb of data meaning no peaks were found during peakcalling" > MAPQ30_low$FragSize/pipeline.err
-  
   """
 }
 
@@ -490,7 +401,7 @@ process Homer_annotatePeaks {
   label 'big_task'
 
   input:
-  tuple val (peakDirName), path (NormalPeakFile), path (LowPeakFile)
+  tuple val (peakDirName), path (NormalPeakFile)
   tuple val(refgenome),val(publish19),val(publish38)
   
   output:
@@ -498,101 +409,28 @@ process Homer_annotatePeaks {
   path "*_{homerenhancer,homerpromoter,annotation,err}.txt"
 
   script:
-  if (NormalPeakFile.size() > 0 && LowPeakFile.size() > 0)
+  if (NormalPeakFile.size() > 0)
   """
   inputname=$NormalPeakFile
   outfilename=\${inputname%%_peaks.narrowPeak}
   
-  PATH=\$PATH:/user/data/gent/gvo000/gvo00027/PPOL/resources/repos/homer/.//bin/
-
-  
   #MAPQ30
-  annotatePeaks.pl $NormalPeakFile $refgenome -genomeOntology \${outfilename}_genomeontology/ > \${outfilename}_annotation.txt 2> \${outfilename}_err.txt
+  $VSC_DATA_VO/PPOL/resources/repos/homer/bin/annotatePeaks.pl $NormalPeakFile $refgenome -genomeOntology \${outfilename}_genomeontology/ > \${outfilename}_annotation.txt 2> \${outfilename}_err.txt
 
   grep promoter-TSS \${outfilename}_annotation.txt > \${outfilename}_homerpromoter.txt || true
 
   grep -v promoter-TSS \${outfilename}_annotation.txt > \${outfilename}_homerenhancer.txt || true
   
   sed '1d' \${outfilename}_homerenhancer.txt > \${outfilename}_homerenhancer.txt
-
-  #MAPQ30_low$FragSize
-  inputname=$LowPeakFile
-  outfilename=\${inputname%%_peaks.narrowPeak}
-
-  annotatePeaks.pl $LowPeakFile $refgenome -genomeOntology \${outfilename}_genomeontology/ > \${outfilename}_annotation.txt 2> \${outfilename}_err.txt
-
-  grep promoter-TSS \${outfilename}_annotation.txt > \${outfilename}_homerpromoter.txt || true
-
-  grep -v promoter-TSS \${outfilename}_annotation.txt > \${outfilename}_homerenhancer.txt || true
-  
-  sed '1d' \${outfilename}_homerenhancer.txt > \${outfilename}_homerenhancer.txt
-  """
-  else if (NormalPeakFile.size() > 0)
-  """
-  inputname=$NormalPeakFile
-  outfilename=\${inputname%%_peaks.narrowPeak}
-  
-  PATH=\$PATH:/user/data/gent/gvo000/gvo00027/PPOL/resources/repos/homer/.//bin/
-  
-  #MAPQ30
-  annotatePeaks.pl $NormalPeakFile $refgenome -genomeOntology \${outfilename}_genomeontology/ > \${outfilename}_annotation.txt 2> \${outfilename}_err.txt
-
-  grep promoter-TSS \${outfilename}_annotation.txt > \${outfilename}_homerpromoter.txt || true
-
-  grep -v promoter-TSS \${outfilename}_annotation.txt > \${outfilename}_homerenhancer.txt || true
-  
-  sed '1d' \${outfilename}_homerenhancer.txt > \${outfilename}_homerenhancer.txt
-
-  #MAPQ30_low$FragSize
-  
-  inputname=$LowPeakFile
-  outfilename=\${inputname%%_peaks.narrowPeak}
-
-  echo "The size of \$inputname was 0 bytes indicating that no peaks were detected during peakcalling. As a result no Homer-analysis was performed." > \${outfilename}_err.txt
-  
-  """
-  else if (LowPeakFile.size() > 0)
-  """
-  inputname=$LowPeakFile
-  outfilename=\${inputname%%_peaks.narrowPeak}
-  
-  PATH=\$PATH:/user/data/gent/gvo000/gvo00027/PPOL/resources/repos/homer/.//bin/
-  
-  #MAPQ30_low$FragSize
-  annotatePeaks.pl $LowPeakFile $refgenome -genomeOntology \${outfilename}_genomeontology/ > \${outfilename}_annotation.txt 2> \${outfilename}_err.txt
-
-  grep promoter-TSS \${outfilename}_annotation.txt > \${outfilename}_homerpromoter.txt || true
-
-  grep -v promoter-TSS \${outfilename}_annotation.txt > \${outfilename}_homerenhancer.txt || true
-  
-  sed '1d' \${outfilename}_homerenhancer.txt > \${outfilename}_homerenhancer.txt
-
-  #MAPQ30
-  
-  inputname=$NormalPeakFile
-  outfilename=\${inputname%%_peaks.narrowPeak}
-
-  echo "The size of \$inputname was 0 bytes indicating that no peaks were detected during peakcalling. As a result no Homer-analysis was performed." > \${outfilename}_err.txt
-  
   """
   else 
   """
   #MAPQ30
-  
   inputname=$NormalPeakFile
   outfilename=\${inputname%%_peaks.narrowPeak}
 
   echo "The size of \$inputname was 0 bytes indicating that no peaks were detected during peakcalling. As a result no Homer-analysis was performed." > \${outfilename}_err.txt
-  
-  #MAPQ30_low$FragSize
-  
-  inputname=$LowPeakFile
-  outfilename=\${inputname%%_peaks.narrowPeak}
-
-  echo "The size of \$inputname was 0 bytes indicating that no peaks were detected during peakcalling. As a result no Homer-analysis was performed." > \${outfilename}_err.txt
-  
   """
-
 }
 
 process RunName{
@@ -629,9 +467,6 @@ process summary_MultiQC {
 
   script:
   """
-  
-    rm *{low,high}$FragSize*.bam
-
     for bamfile in *.bam; do
     basename=\${bamfile%%.bam}
     samtools stats \$bamfile > \${basename}.samtoolstats.Hs.log
@@ -640,7 +475,6 @@ process summary_MultiQC {
 
     fastqc -t $big_task_cpus $BamCollection
 
-
     runname=$RunName
     
     multiqc -f . -n \${runname}_multiQC 
@@ -648,8 +482,6 @@ process summary_MultiQC {
 }
 
 workflow trim {
-
-
   main:
   def filepairs = Channel.fromFilePairs("$params.inputDir/*{R1,R2}*.fastq.gz", checkIfExists:true) 
   def SampleTuple = Channel.fromPath(params.SampleSheet, checkIfExists:true) | splitCsv(header: true, strip: true ,sep:';') | map { row-> tuple(row.DNA.replaceAll(/ /,""), row.CR.replaceAll(/ /,"")) }
@@ -691,9 +523,10 @@ workflow hg19 {
   | set {Dedup_Input}
   
     Dedup(Dedup_Input,params.hg19Tuple)
+
+    FragmentSizePlot(Dedup.out.postDedupMAPQ30BAM,params.hg19Tuple)
     
-    SplitFragments(Dedup.out.postDedupMAPQ30BAM,Dedup.out.workingDirName,Dedup.out.dedupBAI,params.hg19Tuple)
-    BlackFiltering(SplitFragments.out.SmallFragBAM,SplitFragments.out.LargeFragBAM,SplitFragments.out.workingDirName,SplitFragments.out.postDedupMAPQ30BAM,SplitFragments.out.splitFragBAI,params.hg19Tuple)
+    BlackFiltering(Dedup.out.workingDirName,Dedup.out.postDedupMAPQ30BAM,Dedup.out.dedupBAI,params.hg19Tuple)
   
     RPKM_normalizing(BlackFiltering.out.BlackfilteredBAMS,BlackFiltering.out.BlackFilterBaseName,BlackFiltering.out.BlackfilteredBAIS,params.hg19Tuple)
     IGV(BlackFiltering.out.BlackfilteredBAMS,BlackFiltering.out.BlackFilterBaseName,BlackFiltering.out.BlackfilteredBAIS,params.hg19Tuple)
@@ -701,7 +534,7 @@ workflow hg19 {
     BlackFiltering.out.BlackfilteredBAMS
   |  collect
   |  set{BamCollection}
-   BlackFiltering.out.BlackfilteredBAIS
+    BlackFiltering.out.BlackfilteredBAIS
   |  collect
   |  set{BaiCollection}
     PeakCalling(BamCollection,PeakCallingSheet,BaiCollection,params.hg19Tuple)
@@ -712,7 +545,6 @@ workflow hg19 {
     RunName(runname,params.hg19Tuple)
 
     summary_MultiQC(BamCollection,BaiCollection,RunName.out,params.hg19Tuple)
-
 }
 
 workflow hg38 {
@@ -739,16 +571,17 @@ workflow hg38 {
   
     Dedup(Dedup_Input,params.hg38Tuple)
     
-    SplitFragments(Dedup.out.postDedupMAPQ30BAM,Dedup.out.workingDirName,Dedup.out.dedupBAI,params.hg38Tuple)
-    BlackFiltering(SplitFragments.out.SmallFragBAM,SplitFragments.out.LargeFragBAM,SplitFragments.out.workingDirName,SplitFragments.out.postDedupMAPQ30BAM,SplitFragments.out.splitFragBAI,params.hg38Tuple)
-  
+    FragmentSizePlot(Dedup.out.postDedupMAPQ30BAM,params.hg38Tuple)
+    
+    BlackFiltering(Dedup.out.workingDirName,Dedup.out.postDedupMAPQ30BAM,Dedup.out.dedupBAI,params.hg38Tuple)
+    
     RPKM_normalizing(BlackFiltering.out.BlackfilteredBAMS,BlackFiltering.out.BlackFilterBaseName,BlackFiltering.out.BlackfilteredBAIS,params.hg38Tuple)
     IGV(BlackFiltering.out.BlackfilteredBAMS,BlackFiltering.out.BlackFilterBaseName,BlackFiltering.out.BlackfilteredBAIS,params.hg38Tuple)
     
     BlackFiltering.out.BlackfilteredBAMS
   |  collect
   |  set{BamCollection}
-   BlackFiltering.out.BlackfilteredBAIS
+    BlackFiltering.out.BlackfilteredBAIS
   |  collect
   |  set{BaiCollection}
     PeakCalling(BamCollection,PeakCallingSheet,BaiCollection,params.hg38Tuple)
@@ -762,7 +595,6 @@ workflow hg38 {
 }
 
 workflow {
-
   trim()
   if (pipelineMode == "both"){
   hg19(trim.out)

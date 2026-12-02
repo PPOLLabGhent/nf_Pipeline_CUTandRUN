@@ -9,7 +9,7 @@ WORKFLOW="$VSC_DATA_VO/PPOL/resources/sharedData/CUTandRUN_BDC_SLB/Scripts/Scrip
 CONFIG="$VSC_DATA_VO/PPOL/resources/sharedData/CUTandRUN_BDC_SLB/Scripts/Scripts_SLB/nextflow.config"
 
 module purge
-module load  Nextflow
+module load Nextflow/25.10.2 
 
 # $1 is the runname which should be the name of the input directory. 
 # This runname should be found at the end of your inputDir variable so path/to/inputDir/RunName
