@@ -177,4 +177,4 @@ Since Nextflow is capable of asynchronous jobhandling it will submit these jobs 
 This means it can perform various tasks at the same time, as well as flexibly run multiple samples at the same time.
 It can also choose to make use of both the hg19 and hg38 reference genome at the same time.
 
-![Diagram of the nextflow pipeline](./C&R Nextflow update.jpg)
+![Diagram of the nextflow pipeline](./CutAndRunNextflowFlowcharte.jpg)
